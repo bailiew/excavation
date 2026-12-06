@@ -1,0 +1,501 @@
+(() => {
+  "use strict";
+  const CFG = window.SKY_CONFIG;
+  const GEMS = window.GEMS;
+  const $ = (id) => document.getElementById(id);
+
+  // ---------------------------------------------------------------- tiers
+  const TIERS = [
+    { id: "turquoise", name: "Turquoise", pts: 10,  prior: 0.20,  share: "🩵", blurb: "the obvious one" },
+    { id: "quartz",    name: "Quartz",    pts: 30,  prior: 0.07,  share: "🤍", blurb: "a solid, common find" },
+    { id: "sapphire",  name: "Sapphire",  pts: 60,  prior: 0.025, share: "💙", blurb: "a rare find" },
+    { id: "peridot",   name: "Peridot",   pts: 85,  prior: 0.008, share: "💚", blurb: "a deep cut" },
+    { id: "diamond",   name: "Diamond",   pts: 100, prior: 0.002, share: "💎", blurb: "one in a million" },
+  ];
+  const FOOLS = { id: "foolsgold", name: "Fool's Gold", pts: 15, share: "💛", blurb: "technically counts…" };
+  const MISS = { id: "miss", name: "Hit a rock", pts: 0, share: "🪨" };
+  function tierFromShare(s) {
+    if (s >= 0.12) return TIERS[0];
+    if (s >= 0.04) return TIERS[1];
+    if (s >= 0.013) return TIERS[2];
+    if (s >= 0.004) return TIERS[3];
+    return TIERS[4];
+  }
+  const gemHtml = (t) => `<span class="gem">${GEMS[t.id]}</span>`;
+
+  // ---------------------------------------------------------------- depth
+  // [points, miles, emoji, zone]; zones 0-5 cover the Daily Dig, the rest are for Endless.
+  const ZONES = [
+    [0,    0,      "🌱", "Grass & topsoil"],
+    [50,   0.001,  "🪨", "Gravel"],
+    [150,  0.03,   "🧱", "Clay & sediment"],
+    [300,  2,      "⛰️", "Bedrock"],
+    [450,  30,     "💎", "Gem rock"],
+    [600,  100,    "🌋", "Magma"],
+    [1000, 1800,   "🔥", "Outer core"],
+    [1600, 3200,   "☀️", "Inner core"],
+    [2400, 3959,   "🎯", "Center of the Earth"],
+    [3500, 7918,   "🌏", "The other side!"],
+  ];
+  const DAILY_MAX_POINTS = 700, DAILY_MAX_MI = 400; // a perfect Daily reaches deep into the mantle
+
+  function zoneIndex(points) {
+    let i = 0;
+    while (i + 1 < ZONES.length && points >= ZONES[i + 1][0]) i++;
+    return i;
+  }
+  function miles(points) {
+    if (points <= 0) return 0;
+    const anchors = ZONES.map((z) => [z[0], z[1]]);
+    anchors.splice(6, 0, [DAILY_MAX_POINTS, DAILY_MAX_MI]);
+    for (let i = 0; i + 1 < anchors.length; i++) {
+      const [p0, m0] = anchors[i], [p1, m1] = anchors[i + 1];
+      if (points <= p1) {
+        const t = (points - p0) / (p1 - p0);
+        return m0 <= 0 ? m1 * t : Math.exp(Math.log(m0) + t * (Math.log(m1) - Math.log(m0)));
+      }
+    }
+    return 7918; // popped out the other side
+  }
+  function fmtMiles(mi) {
+    if (mi === 0) return "0 mi";
+    if (mi < 0.01) return mi.toFixed(4) + " mi";
+    if (mi < 1) return mi.toFixed(3) + " mi";
+    if (mi < 10) return mi.toFixed(2) + " mi";
+    if (mi < 100) return mi.toFixed(1) + " mi";
+    return Math.round(mi).toLocaleString() + " mi";
+  }
+  function sceneBand(points) {
+    const z = zoneIndex(points);
+    const next = ZONES[z + 1];
+    const frac = next ? Math.min(1, (points - ZONES[z][0]) / (next[0] - ZONES[z][0])) : 0.99;
+    if (z < 6) return z + frac;
+    return 6 + Math.min(0.95, ((z - 6 + frac) / 4) * 0.95);
+  }
+
+  // ---------------------------------------------------------------- scene
+  const BAND_H = 900, GROUND_Y = 330;
+  let sceneW = 0;
+  function buildScene() {
+    sceneW = window.innerWidth;
+    window.buildStrata($("world"), BAND_H, sceneW);
+  }
+  buildScene();
+  let resizeT;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeT);
+    resizeT = setTimeout(() => { if (Math.abs(window.innerWidth - sceneW) > 80) buildScene(); setDepth(state ? state.points : 0); }, 200);
+  });
+
+  function setDepth(points, boost) {
+    const band = sceneBand(points);
+    const y = GROUND_Y + (band / 7) * (BAND_H * 7 - GROUND_Y - 120);
+    const viewY = window.innerHeight * (window.innerWidth <= 520 ? 0.82 : 0.6);
+    $("world").style.transform = `translateY(${-Math.max(0, y - viewY)}px)`;
+    const shaft = $("shaft");
+    shaft.style.height = Math.max(0, y - GROUND_Y) + "px";
+    if (boost) { shaft.classList.remove("boost"); void shaft.offsetWidth; shaft.classList.add("boost"); }
+    const z = ZONES[zoneIndex(points)];
+    $("gauge-zone").textContent = `${z[2]} ${z[3]}`;
+    $("gauge-value").textContent = fmtMiles(miles(points));
+    $("gauge-points").textContent = `${points} pts`;
+  }
+
+  // ---------------------------------------------------------------- matching
+  function norm(s) {
+    return String(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "")
+      .replace(/&/g, " and ").replace(/\+/g, " plus").replace(/#/g, " sharp").replace(/['’`.]/g, "").replace(/[^a-z0-9]+/g, " ").trim()
+      .replace(/^(the|a|an) /, "");
+  }
+  function variants(n) {
+    const out = new Set([n, n.replace(/ /g, "")]);
+    if (n.length > 4 && n.endsWith("es")) out.add(n.slice(0, -2));
+    if (n.length > 3 && n.endsWith("s")) out.add(n.slice(0, -1));
+    return [...out];
+  }
+  const slug = (s) => norm(s).replace(/ /g, "-").slice(0, 80);
+
+  // Category words people add or drop: "beluga" = "beluga whale", "Nile" = "Nile River".
+  const GENERIC = new Set(("whale whales shark sharks dog cat fish bird snake tree flower plant river lake lakes mount mt mountain mountains " +
+    "island islands sea ocean gulf bay national park state city movie film show series song album band group game games " +
+    "cheese pasta sauce pie cake bread soup salad sandwich cocktail beer breed monkey bear seal dolphin eagle owl lizard frog " +
+    "beetle spider bug ant bee moth butterfly penguin parrot duck goose turtle tortoise crab lily rose daisy pepper bean beans " +
+    "tea juice candy bar chocolate cereal pizza burger chicken team club fc football soccer baseball basketball hockey brothers " +
+    "sisters inc company co corporation airlines airline air records the of").split(" "));
+
+  function parsePrompt(raw) {
+    const segs = raw.spec.split("//").map((s) => s.trim());
+    const answers = [];
+    segs.forEach((seg, ti) => {
+      if (!seg) return;
+      seg.split(";").map((a) => a.trim()).filter(Boolean).forEach((entry) => {
+        const names = entry.split("|").map((x) => x.trim()).filter(Boolean);
+        answers.push({ key: slug(names[0]), name: names[0], alts: names, tier: ti < 5 ? ti : "fools" });
+      });
+    });
+    // words that repeat across this prompt's answers ("Lake ___", "___ Sea") also count as generic here
+    const wordCount = new Map();
+    for (const a of answers) for (const w of new Set(norm(a.name).split(" "))) wordCount.set(w, (wordCount.get(w) || 0) + 1);
+    const generic = (w) => GENERIC.has(w) || (wordCount.get(w) || 0) >= 3;
+    const strip = (n) => n.split(" ").filter((w) => !generic(w)).join(" ");
+
+    const index = new Map(), core = new Map();
+    for (const a of answers) for (const nm of a.alts) {
+      const n = norm(nm);
+      for (const v of variants(n)) if (v && !index.has(v)) index.set(v, a);
+      const c = strip(n);
+      if (c.length >= 3 && c !== n && c.length / n.length >= 0.4) for (const v of variants(c)) {
+        if (!core.has(v)) core.set(v, a); else if (core.get(v) !== a) core.set(v, null); // ambiguous → unusable
+      }
+    }
+    const last = new Map();
+    if (raw.p) {
+      const counts = new Map();
+      for (const a of answers) {
+        const w = norm(a.name).split(" ");
+        if (w.length > 1) { const l = w[w.length - 1]; if (l.length >= 4) counts.set(l, (counts.get(l) || []).concat(a)); }
+      }
+      for (const [l, arr] of counts) if (arr.length === 1 && !index.has(l)) last.set(l, arr[0]);
+    }
+    return { ...raw, answers, index, core, last, strip };
+  }
+  const BANK = window.PROMPTS.map(parsePrompt);
+  const BY_ID = new Map(BANK.map((p) => [p.id, p]));
+
+  function lev(a, b, max) {
+    if (Math.abs(a.length - b.length) > max) return max + 1;
+    let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      let rowMin = i;
+      for (let j = 1; j <= b.length; j++) {
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        if (cur[j] < rowMin) rowMin = cur[j];
+      }
+      if (rowMin > max) return max + 1;
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+  function lookup(prompt, n) {
+    for (const v of variants(n)) {
+      if (prompt.index.has(v)) return prompt.index.get(v);
+      if (prompt.core.get(v)) return prompt.core.get(v);
+    }
+    if (prompt.last.has(n)) return prompt.last.get(n);
+    return null;
+  }
+  function match(prompt, input) {
+    const n = norm(input);
+    if (n.length < 2) return null;
+    const hit = lookup(prompt, n);
+    if (hit) return hit;
+    const stripped = prompt.strip(n);
+    if (stripped && stripped !== n && stripped.length >= 3) {
+      const h2 = lookup(prompt, stripped);
+      if (h2) return h2;
+    }
+    // typo tolerance
+    // (real words one letter apart — river/liver, story/storm — must not collide, so: 6+ letters, same first letter)
+    const tries = [n, stripped].filter((x, i, arr) => x && x.length >= 6 && arr.indexOf(x) === i);
+    for (const t of tries) {
+      const allow = t.length >= 10 ? 2 : 1;
+      let best = null, bestD = allow + 1, tie = false;
+      for (const map of [prompt.index, prompt.core]) for (const [k, a] of map) {
+        if (!a || k.length < 5 || k[0] !== t[0]) continue;
+        const d = lev(t, k, allow);
+        if (d < bestD) { best = a; bestD = d; tie = false; }
+        else if (d === bestD && a !== best) tie = true;
+      }
+      if (bestD <= allow && !tie) return best;
+    }
+    return null;
+  }
+
+  // ---------------------------------------------------------------- Supabase
+  async function rpc(fn, body, ms = 5000) {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), ms);
+    try {
+      const res = await fetch(`${CFG.supabaseUrl}/rest/v1/rpc/${fn}`, {
+        method: "POST", signal: ctl.signal,
+        headers: { apikey: CFG.supabaseKey, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) throw new Error(fn + " " + res.status);
+      const txt = await res.text();
+      return txt ? JSON.parse(txt) : null;
+    } finally { clearTimeout(t); }
+  }
+  const statsCache = new Map();
+  function loadStats(ids) {
+    const need = ids.filter((id) => !statsCache.has(id));
+    if (need.length) {
+      const req = rpc("get_prompt_stats", { p_prompt_ids: need }).catch(() => ({}));
+      for (const id of need) {
+        statsCache.set(id, req.then((all) => {
+          const answers = ((all && all[id]) || {}).answers || {};
+          return { answers, total: Object.values(answers).reduce((x, y) => x + y, 0) };
+        }));
+      }
+    }
+    return Promise.all(ids.map((id) => statsCache.get(id)));
+  }
+  const withTimeout = (p, ms, fallback) => Promise.race([p, new Promise((r) => setTimeout(() => r(fallback), ms))]);
+
+  // Blend the built-in estimate with real answers: the estimate counts as `priorWeight` pretend players.
+  function shareOf(answer, stats) {
+    const prior = TIERS[answer.tier]?.prior ?? 0.01;
+    const c = stats.answers[answer.key] || 0;
+    return (prior * CFG.priorWeight + c) / (CFG.priorWeight + stats.total);
+  }
+
+  // ---------------------------------------------------------------- storage
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem("dig." + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+    set(k, v) { try { localStorage.setItem("dig." + k, JSON.stringify(v)); } catch {} },
+  };
+  function todayKey() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+  function hashStr(s) {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return h >>> 0;
+  }
+  function rngFrom(seed) {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  // ---------------------------------------------------------------- prompt selection
+  function dailyPrompts(key) {
+    const r = rngFrom(hashStr("excavation:" + key));
+    const ids = BANK.map((p) => p.id).sort();
+    for (let i = ids.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [ids[i], ids[j]] = [ids[j], ids[i]]; }
+    const out = [], cats = new Set();
+    for (const id of ids) {
+      const p = BY_ID.get(id);
+      if (!cats.has(p.cat)) { out.push(p); cats.add(p.cat); }
+      if (out.length === CFG.dailyLength) break;
+    }
+    return out;
+  }
+  function nextEndlessPrompt(recentCats) {
+    let seen = new Set(store.get("seen", []));
+    let pool = BANK.filter((p) => !seen.has(p.id));
+    if (pool.length < 10) { seen = new Set(); pool = BANK.slice(); }
+    const fresh = pool.filter((p) => !recentCats.includes(p.cat));
+    const from = fresh.length ? fresh : pool;
+    const p = from[Math.floor(Math.random() * from.length)];
+    seen.add(p.id);
+    store.set("seen", [...seen]);
+    return p;
+  }
+
+  // ---------------------------------------------------------------- game flow
+  let state = null;
+  let timerRAF = 0;
+
+  function show(name) {
+    document.querySelectorAll(".screen").forEach((s) => s.classList.toggle("active", s.id === "screen-" + name));
+  }
+  function toast(msg) {
+    const t = $("toast");
+    t.textContent = msg; t.classList.add("show");
+    clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("show"), 2200);
+  }
+  const escapeHtml = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  function startDaily() {
+    const key = todayKey();
+    const done = store.get("daily." + key);
+    if (done) return showEnd(done, true);
+    const prompts = dailyPrompts(key);
+    loadStats(prompts.map((p) => p.id));
+    state = { mode: "daily", key, prompts, i: 0, points: 0, finds: [], lives: null, recentCats: [] };
+    setDepth(0);
+    nextPrompt();
+  }
+  function startEndless() {
+    state = { mode: "endless", prompts: [], i: 0, points: 0, finds: [], lives: CFG.endlessLives, recentCats: [] };
+    setDepth(0);
+    nextPrompt();
+  }
+
+  function nextPrompt() {
+    if (state.mode === "endless") {
+      const p = nextEndlessPrompt(state.recentCats);
+      state.prompts.push(p);
+      state.recentCats = [p.cat, ...state.recentCats].slice(0, 5);
+      loadStats([p.id]);
+    }
+    const p = state.prompts[state.i];
+    state.current = { prompt: p, done: false, tried: new Set() };
+    $("prompt-progress").textContent = state.mode === "daily" ? `${state.i + 1} / ${state.prompts.length}` : `#${state.i + 1}`;
+    $("prompt-cat").textContent = p.cat;
+    $("prompt-lives").textContent = state.mode === "endless" ? "⛏️".repeat(state.lives) + "✖️".repeat(CFG.endlessLives - state.lives) : "";
+    $("prompt-q").textContent = p.q;
+    $("guess-feedback").textContent = "";
+    const input = $("answer-input");
+    input.value = "";
+    show("prompt");
+    setTimeout(() => input.focus(), 50);
+    startTimer();
+  }
+
+  function startTimer() {
+    cancelAnimationFrame(timerRAF);
+    const total = CFG.secondsPerPrompt * 1000, start = performance.now(), bar = $("timer-bar");
+    const tick = (now) => {
+      const left = Math.max(0, total - (now - start));
+      bar.style.transform = `scaleX(${left / total})`;
+      bar.classList.toggle("low", left < 6000);
+      if (left <= 0) return finish(null);
+      timerRAF = requestAnimationFrame(tick);
+    };
+    timerRAF = requestAnimationFrame(tick);
+  }
+
+  function onGuess(e) {
+    e.preventDefault();
+    if (!state || !state.current || state.current.done) return;
+    const input = $("answer-input");
+    const raw = input.value.trim();
+    if (!raw) return;
+    const a = match(state.current.prompt, raw);
+    if (a) return finish(a);
+    input.classList.remove("shake"); void input.offsetWidth; input.classList.add("shake");
+    $("guess-feedback").textContent = `“${raw}” isn't on our list (yet). Try another!`;
+    const n = norm(raw);
+    if (!state.current.tried.has(n)) {
+      state.current.tried.add(n);
+      rpc("log_unlisted", { p_prompt_id: state.current.prompt.id, p_raw: raw.slice(0, 80) }).catch(() => {});
+    }
+    input.select();
+  }
+
+  async function finish(answer, gaveUp) {
+    const cur = state.current;
+    if (cur.done) return;
+    cur.done = true;
+    cancelAnimationFrame(timerRAF);
+    const p = cur.prompt;
+    const stats = await withTimeout(loadStats([p.id]).then((x) => x[0]), 1500, { answers: {}, total: 0 });
+    rpc("record_answer", { p_prompt_id: p.id, p_answer_key: answer ? answer.key : null }).catch(() => {});
+
+    let tier, shareTxt = "";
+    if (!answer) {
+      tier = MISS;
+      if (state.mode === "endless") state.lives--;
+    } else if (answer.tier === "fools") {
+      tier = FOOLS;
+      shareTxt = "It glitters… and technically counts.";
+    } else {
+      tier = tierFromShare(shareOf(answer, stats));
+      shareTxt = stats.total >= 25
+        ? `${(100 * (stats.answers[answer.key] || 0) / stats.total).toFixed(1)}% of ${stats.total.toLocaleString()} diggers said this`
+        : "Rarity estimated: not many diggers have tried this one yet";
+    }
+    state.points += tier.pts;
+    state.finds.push(tier.id);
+    state.i++;
+
+    $("reveal-gem").innerHTML = GEMS[tier.id];
+    $("reveal-gem").style.animation = "none"; void $("reveal-gem").offsetWidth; $("reveal-gem").style.animation = "";
+    $("reveal-tier").textContent = tier.name;
+    $("reveal-answer").textContent = answer ? answer.name : (gaveUp ? "You set the shovel down on this one." : "Time's up. No progress this round.");
+    $("reveal-points").textContent = tier.pts ? `+${tier.pts} pts · now ${fmtMiles(miles(state.points))} down` : "+0 pts";
+    $("reveal-share").textContent = shareTxt;
+
+    const ranked = p.answers.filter((a) => a.tier !== "fools").map((a) => ({ a, s: shareOf(a, stats) })).sort((x, y) => y.s - x.s);
+    const pills = (arr) => arr.map((x) => `<span class="pill">${escapeHtml(x.a.name)}</span>`).join("");
+    $("reveal-common").innerHTML = pills(ranked.slice(0, 5));
+    const rarePool = ranked.slice(Math.max(5, Math.floor(ranked.length * 0.6)));
+    for (let i = rarePool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [rarePool[i], rarePool[j]] = [rarePool[j], rarePool[i]]; }
+    $("reveal-rare").innerHTML = pills(rarePool.slice(0, 5));
+
+    const over = state.mode === "daily" ? state.i >= state.prompts.length : state.lives <= 0;
+    $("btn-next").textContent = over ? "See how deep you got" : "Keep digging ↓";
+    show("reveal");
+    setDepth(state.points, tier.pts > 0);
+    setTimeout(() => $("btn-next").focus(), 50);
+  }
+
+  function onNext() {
+    const over = state.mode === "daily" ? state.i >= state.prompts.length : state.lives <= 0;
+    if (!over) return nextPrompt();
+    const z = ZONES[zoneIndex(state.points)];
+    const result = {
+      mode: state.mode, key: state.key, points: state.points, finds: state.finds,
+      zone: `${z[2]} ${z[3]}`, depth: fmtMiles(miles(state.points)), count: state.i,
+    };
+    if (state.mode === "daily") store.set("daily." + state.key, result);
+    else if (state.points > store.get("best", 0)) { store.set("best", state.points); result.newBest = true; }
+    showEnd(result, false);
+  }
+
+  const tierById = (id) => [...TIERS, FOOLS, MISS].find((t) => t.id === id) || MISS;
+
+  function showEnd(r, replay) {
+    state = state || { points: r.points };
+    state.lastResult = r;
+    setDepth(r.points);
+    $("end-title").textContent = r.mode === "daily"
+      ? (replay ? "Today's Daily Dig" : "Daily Dig complete!")
+      : (r.newBest ? "New personal best!" : "Your shovel broke!");
+    $("end-gems").innerHTML = r.finds.map((id) => gemHtml(tierById(id))).join("");
+    $("end-depth").textContent = `${r.zone} · ${r.depth} · ${r.points} pts`;
+    $("end-stats").textContent = r.mode === "daily"
+      ? "Come back tomorrow for a new dig, or keep going in Endless."
+      : `${r.count} prompts · best ${store.get("best", 0)} pts`;
+    show("end");
+  }
+
+  function shareText(r) {
+    const head = r.mode === "daily" ? `Excavation Daily ${r.key}` : `Excavation Endless · ${r.count} prompts`;
+    return `${head}\n${r.finds.map((id) => tierById(id).share).join("")}\n${r.zone} · ${r.depth} down · ${r.points} pts\n${location.origin}${location.pathname}`;
+  }
+  async function onShare() {
+    const r = state && state.lastResult;
+    if (!r) return;
+    const text = shareText(r);
+    try {
+      if (navigator.share && matchMedia("(pointer: coarse)").matches) await navigator.share({ text });
+      else { await navigator.clipboard.writeText(text); toast("Copied to clipboard!"); }
+    } catch { /* cancelled */ }
+  }
+
+  function renderHome() {
+    const done = store.get("daily." + todayKey());
+    $("btn-daily").textContent = done ? "☀️ Today's result" : "☀️ Daily Dig";
+    $("daily-status").textContent = done ? `${done.finds.map((id) => tierById(id).share).join("")} · ${done.zone} · ${done.points} pts` : `${CFG.dailyLength} prompts · the same for everyone today`;
+    const best = store.get("best", 0);
+    $("endless-best").textContent = best ? `Best: ${best} pts · ${ZONES[zoneIndex(best)][2]} ${ZONES[zoneIndex(best)][3]}` : `Unlimited prompts · ${CFG.endlessLives} shovels`;
+    setDepth(0);
+    show("home");
+  }
+
+  $("tier-list").innerHTML = [...TIERS.slice(0, 1), FOOLS, ...TIERS.slice(1)]
+    .map((t) => `<li>${gemHtml(t)}<b>${t.name}</b>&nbsp;· ${t.blurb} <em>${t.pts}</em></li>`).join("");
+
+  $("btn-daily").onclick = startDaily;
+  $("btn-endless").onclick = startEndless;
+  $("btn-again").onclick = startEndless;
+  $("btn-howto").onclick = () => show("howto");
+  $("btn-next").onclick = onNext;
+  $("btn-share").onclick = onShare;
+  $("btn-skip").onclick = () => state && state.current && !state.current.done && finish(null, true);
+  $("answer-form").addEventListener("submit", onGuess);
+  document.querySelectorAll("[data-go=home]").forEach((b) => (b.onclick = () => { cancelAnimationFrame(timerRAF); renderHome(); }));
+
+  window.__dig = { BANK, match, miles, fmtMiles, tierFromShare, shareOf, dailyPrompts, setDepth };
+  renderHome();
+})();
