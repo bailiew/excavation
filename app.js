@@ -718,11 +718,6 @@
   function renderHome() {
     const done = store.get("daily." + todayKey());
     $("btn-daily").textContent = done ? "☀️ Today's result" : "☀️ Daily Dig";
-    $("daily-status").textContent = done ? `${done.finds.map((id) => tierById(id).share).join("")} · ${done.zone} · ${done.points} pts` : `${CFG.dailyLength} prompts · the same for everyone today`;
-    const qb = store.get("quickBest", 0);
-    $("quick-status").textContent = qb ? `7 random prompts, any time · best ${qb} pts` : "7 random prompts · play as many as you like";
-    const best = store.get("best", 0);
-    $("endless-best").textContent = best ? `Best: ${best} pts · ${ZONES[zoneIndex(best)][2]} ${ZONES[zoneIndex(best)][3]}` : `Unlimited prompts · ${CFG.endlessLives === 1 ? "one miss ends it" : CFG.endlessLives + " shovels"}`;
     setDepth(0);
     show("home");
     if (done && !done.submitted) submitDaily(done).catch(() => {});
