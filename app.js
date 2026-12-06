@@ -222,7 +222,11 @@
         headers: { apikey: CFG.supabaseKey, "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      if (!res.ok) throw new Error(fn + " " + res.status);
+      if (!res.ok) {
+        let msg = fn + " " + res.status;
+        try { msg = (await res.json()).message || msg; } catch {}
+        throw new Error(msg);
+      }
       const txt = await res.text();
       return txt ? JSON.parse(txt) : null;
     } finally { clearTimeout(t); }
@@ -402,7 +406,7 @@
       tier = tierFromShare(shareOf(answer, stats));
       shareTxt = stats.total >= 25
         ? `${(100 * (stats.answers[answer.key] || 0) / stats.total).toFixed(1)}% of ${stats.total.toLocaleString()} diggers said this`
-        : "Rarity estimated: not many diggers have tried this one yet";
+        : "";
     }
     state.points += tier.pts;
     state.finds.push(tier.id);
@@ -457,6 +461,7 @@
       ? "Come back tomorrow for a new dig, or keep going in Endless."
       : `${r.count} prompts · best ${store.get("best", 0)} pts`;
     show("end");
+    syncResult(r);
   }
 
   function shareText(r) {
@@ -473,6 +478,196 @@
     } catch { /* cancelled */ }
   }
 
+
+  // ---------------------------------------------------------------- players, distribution, groups
+  const FIND_CODE = { turquoise: "t", quartz: "q", sapphire: "s", peridot: "p", diamond: "d", foolsgold: "f", miss: "m" };
+  const CODE_FIND = Object.fromEntries(Object.entries(FIND_CODE).map(([k, v]) => [v, k]));
+  const encodeFinds = (finds) => finds.map((id) => FIND_CODE[id] || "m").join("");
+  const findsEmoji = (code) => [...(code || "")].map((c) => tierById(CODE_FIND[c]).share).join("");
+  const zoneName = (pts) => { const z = ZONES[zoneIndex(pts)]; return `${z[2]} ${z[3]}`; };
+  const cleanCode = (c) => (c || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
+  // A private random id stored on this device; the server keeps only its hash.
+  function secret() {
+    let s = store.get("secret");
+    if (!s) { s = crypto.randomUUID() + crypto.randomUUID(); store.set("secret", s); }
+    return s;
+  }
+  const myName = () => store.get("name", "");
+
+  async function submitDaily(r) {
+    const d = await rpc("submit_daily", { p_secret: secret(), p_day: r.key, p_finds: encodeFinds(r.finds) });
+    r.submitted = true;
+    store.set("daily." + r.key, r);
+    return d;
+  }
+
+  async function syncResult(r) {
+    const el = $("end-dist");
+    el.innerHTML = `<div class="muted small">Checking how deep everyone else got…</div>`;
+    try {
+      let d;
+      if (r.mode === "daily") {
+        d = r.submitted
+          ? await rpc("get_distribution", { p_kind: "daily", p_day: r.key, p_points: r.points })
+          : await submitDaily(r);
+      } else {
+        d = r.submitted
+          ? await rpc("get_distribution", { p_kind: "endless", p_day: null, p_points: r.points })
+          : await rpc("submit_endless", { p_secret: secret(), p_finds: encodeFinds(r.finds) });
+        r.submitted = true;
+      }
+      if (state && state.lastResult === r) renderDist(d, r);
+    } catch {
+      if (state && state.lastResult === r) el.innerHTML = `<div class="muted small">Couldn't reach the other diggers right now.</div>`;
+    }
+  }
+
+  function renderDist(d, r) {
+    const mine = zoneIndex(r.points);
+    const counts = d.buckets || [];
+    const last = r.mode === "daily" ? 5 : Math.max(mine, 5, ...counts.map((c, i) => (c ? i : 0)));
+    const others = Math.max(0, d.total - 1);
+    let head;
+    if (!others) head = r.mode === "daily" ? "You're the first digger to finish today!" : "You're the first to finish an Endless dig!";
+    else {
+      const pct = Math.min(100, Math.round((100 * d.below) / others));
+      head = pct === 0
+        ? (r.mode === "daily"
+          ? `Shallowest dig of ${(others + 1).toLocaleString()} diggers today. Tomorrow's a fresh hole!`
+          : `Everyone else's best went deeper. Keep swinging!`)
+        : r.mode === "daily"
+        ? `Deeper than ${pct}% of ${others.toLocaleString()} other digger${others === 1 ? "" : "s"} today`
+        : `This run beats ${pct}% of ${others.toLocaleString()} other digger${others === 1 ? "'s" : "s'"} best`;
+    }
+    const max = Math.max(1, ...counts.slice(0, last + 1));
+    $("end-dist").innerHTML = `<div class="dist-head">${head}</div>` + ZONES.slice(0, last + 1).map((z, i) => {
+      const n = counts[i] || 0;
+      return `<div class="dist-row${i === mine ? " mine" : ""}"><span>${z[2]} ${z[3]}</span>` +
+        `<span class="dist-bar"><i style="width:${((100 * n) / max).toFixed(1)}%"></i></span>` +
+        `<span class="dist-n">${i === mine ? "you · " : ""}${n.toLocaleString()}</span></div>`;
+    }).join("");
+  }
+
+  // ---- group list
+  function groupsMsg(t) { $("groups-msg").textContent = t || ""; }
+  async function openGroups(prefill) {
+    cancelAnimationFrame(timerRAF);
+    show("groups");
+    $("player-name").value = myName();
+    if (prefill) $("join-code").value = prefill;
+    groupsMsg(prefill && !myName() ? "Enter a digger name, then tap Join." : "");
+    $("group-list").innerHTML = `<div class="muted small">Loading…</div>`;
+    try {
+      const me = await rpc("get_my_groups", { p_secret: secret() });
+      if (me.name && !myName()) { store.set("name", me.name); $("player-name").value = me.name; }
+      renderGroupList(me.groups || []);
+    } catch {
+      $("group-list").innerHTML = `<div class="muted small">Couldn't load your groups right now.</div>`;
+    }
+  }
+  function renderGroupList(gs) {
+    const el = $("group-list");
+    el.innerHTML = gs.length
+      ? gs.map((g) => `<button class="group-item" data-code="${g.code}"><b>${escapeHtml(g.name)}</b><span>${g.members} digger${g.members === 1 ? "" : "s"} · ${g.code}</span></button>`).join("")
+      : `<div class="muted small">You're not in a group yet. Join one with a code, or create one and share its code.</div>`;
+    el.querySelectorAll("[data-code]").forEach((b) => (b.onclick = () => openBoard(b.dataset.code)));
+  }
+  function needName() {
+    const n = $("player-name").value.trim();
+    if (!n) { groupsMsg("Pick a digger name first. It's what your friends will see."); $("player-name").focus(); return null; }
+    store.set("name", n);
+    return n;
+  }
+  const friendly = (e) => {
+    const m = (e && e.message) || "";
+    if (m.includes("no such group")) return "No group has that code. Check it and try again.";
+    if (m.includes("group full")) return "That group is full.";
+    if (m.includes("too many groups")) return "You've already created the maximum number of groups.";
+    if (m.includes("group name")) return "Give your group a name.";
+    return "Something went wrong. Try again in a moment.";
+  };
+  async function onJoin(e) {
+    e.preventDefault();
+    const code = cleanCode($("join-code").value);
+    if (code.length !== 6) return groupsMsg("Group codes are 6 letters and numbers.");
+    const name = needName(); if (!name) return;
+    groupsMsg("Joining…");
+    try {
+      await rpc("join_group", { p_secret: secret(), p_code: code, p_player_name: name });
+      $("join-code").value = "";
+      openBoard(code);
+    } catch (err) { groupsMsg(friendly(err)); }
+  }
+  async function onCreate(e) {
+    e.preventDefault();
+    const gname = $("create-name").value.trim();
+    if (!gname) return groupsMsg("Give your new group a name.");
+    const name = needName(); if (!name) return;
+    groupsMsg("Creating…");
+    try {
+      const g = await rpc("create_group", { p_secret: secret(), p_group_name: gname, p_player_name: name });
+      $("create-name").value = "";
+      openBoard(g.code);
+      toast(`Group created! Share code ${g.code} with your friends.`);
+    } catch (err) { groupsMsg(friendly(err)); }
+  }
+  function onNameChange() {
+    const n = $("player-name").value.trim();
+    if (!n) return;
+    store.set("name", n);
+    rpc("set_player_name", { p_secret: secret(), p_name: n }).catch(() => {});
+  }
+
+  // ---- one group's board
+  let board = null, boardTab = "today";
+  async function openBoard(code) {
+    show("board");
+    board = null;
+    $("board-name").textContent = "Loading…";
+    $("board-code").textContent = code;
+    $("board-rows").innerHTML = "";
+    try {
+      board = await rpc("get_group_board", { p_secret: secret(), p_code: code, p_day: todayKey() });
+      $("board-name").textContent = board.name;
+      renderBoard();
+    } catch {
+      $("board-name").textContent = "Couldn't open this group";
+    }
+  }
+  function renderBoard() {
+    if (!board) return;
+    document.querySelectorAll("#screen-board .tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === boardTab));
+    const val = { today: (m) => m.today, all: (m) => (m.days ? m.total : null), endless: (m) => (m.endless || null) }[boardTab];
+    const ms = (board.members || []).slice().sort((a, b) => (val(b) ?? -1) - (val(a) ?? -1) || a.name.localeCompare(b.name));
+    let rank = 0, prev;
+    $("board-rows").innerHTML = ms.map((m, i) => {
+      const v = val(m), played = v != null;
+      if (v !== prev) { rank = i + 1; prev = v; }
+      const detail = boardTab === "today"
+        ? (played ? `${findsEmoji(m.today_finds)} · ${zoneName(v)}` : "hasn't dug today")
+        : boardTab === "all"
+          ? (played ? `${m.days} daily dig${m.days === 1 ? "" : "s"}` : "no daily digs yet")
+          : (played ? zoneName(v) : "no endless runs yet");
+      return `<li class="${m.me ? "me" : ""}${played ? "" : " idle"}"><span class="rank">${played ? rank : "–"}</span>` +
+        `<span class="who"><b>${escapeHtml(m.name)}${m.me ? " (you)" : ""}</b><small>${detail}</small></span>` +
+        `<span class="score">${played ? v.toLocaleString() + " pts" : ""}</span></li>`;
+    }).join("");
+  }
+  async function onInvite() {
+    if (!board) return;
+    const link = `${location.origin}${location.pathname}?join=${board.code}`;
+    const text = `Join my Excavation group "${board.name}" ⛏️\nCode: ${board.code}\n${link}`;
+    try {
+      if (navigator.share && matchMedia("(pointer: coarse)").matches) await navigator.share({ text });
+      else { await navigator.clipboard.writeText(text); toast("Invite copied!"); }
+    } catch { /* cancelled */ }
+  }
+  async function onLeave() {
+    if (!board || !confirm(`Leave "${board.name}"? You can rejoin later with the code.`)) return;
+    try { await rpc("leave_group", { p_secret: secret(), p_code: board.code }); } catch {}
+    openGroups();
+  }
+
   function renderHome() {
     const done = store.get("daily." + todayKey());
     $("btn-daily").textContent = done ? "☀️ Today's result" : "☀️ Daily Dig";
@@ -481,6 +676,7 @@
     $("endless-best").textContent = best ? `Best: ${best} pts · ${ZONES[zoneIndex(best)][2]} ${ZONES[zoneIndex(best)][3]}` : `Unlimited prompts · ${CFG.endlessLives} shovels`;
     setDepth(0);
     show("home");
+    if (done && !done.submitted) submitDaily(done).catch(() => {});
   }
 
   $("tier-list").innerHTML = [...TIERS.slice(0, 1), FOOLS, ...TIERS.slice(1)]
@@ -494,8 +690,22 @@
   $("btn-share").onclick = onShare;
   $("btn-skip").onclick = () => state && state.current && !state.current.done && finish(null, true);
   $("answer-form").addEventListener("submit", onGuess);
+  $("btn-boards").onclick = () => openGroups();
+  $("btn-end-boards").onclick = () => openGroups();
+  $("join-form").addEventListener("submit", onJoin);
+  $("create-form").addEventListener("submit", onCreate);
+  $("player-name").addEventListener("change", onNameChange);
+  $("btn-invite").onclick = onInvite;
+  $("btn-leave").onclick = onLeave;
+  $("btn-board-back").onclick = () => openGroups();
+  document.querySelectorAll("#screen-board .tab").forEach((t) => (t.onclick = () => { boardTab = t.dataset.tab; renderBoard(); }));
   document.querySelectorAll("[data-go=home]").forEach((b) => (b.onclick = () => { cancelAnimationFrame(timerRAF); renderHome(); }));
 
   window.__dig = { BANK, match, miles, fmtMiles, tierFromShare, shareOf, dailyPrompts, setDepth };
   renderHome();
+  const joinParam = cleanCode(new URLSearchParams(location.search).get("join"));
+  if (joinParam) {
+    history.replaceState(null, "", location.pathname);
+    openGroups(joinParam);
+  }
 })();

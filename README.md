@@ -24,6 +24,13 @@ share = (prior × K + times_given) / (K + total_correct_answers)     K = priorWe
 - **Daily Dig** — 7 prompts, the same for everyone that day (seeded by date).
 - **Endless Dig** — prompts keep coming; 3 misses breaks your shovel. Avoids repeats using local history.
 
+## Leaderboards
+
+- **Distribution (everyone):** after every dig, players see how deep they got compared with all other players, bucketed by depth zone. Daily compares today's scores; Endless compares this run with everyone else's best run.
+- **Groups (opt-in):** a player picks a name and creates or joins a group with a 6-character code, or opens an invite link (`?join=CODE`). Names and scores only show inside groups the player has joined. Group boards have Today, All-time daily, and Endless best tabs.
+- **Identity:** each browser gets a random private id in localStorage; the server stores only its SHA-256 hash. Clearing browser data means starting as a new player.
+- Scores are computed on the server from the gem sequence, so a player can't submit an arbitrary number. They can't edit their finds after submitting, but there's no server-side check that the finds themselves are real.
+
 ## Project layout
 
 ```
@@ -48,7 +55,7 @@ Answers in a tier are separated by `;`, aliases by `|`. Matching is forgiving: c
 
 ## Backend (Supabase)
 
-Tables have RLS on with no policies; the browser only calls three `SECURITY DEFINER` functions: `record_answer`, `log_unlisted`, `get_prompt_stats`. Rejected guesses land in `unlisted_answers` — review them to find answers worth adding to the lists.
+Tables have RLS on with no policies; the browser only calls `SECURITY DEFINER` functions: `record_answer`, `log_unlisted`, `get_prompt_stats` for answers, and `submit_daily`, `submit_endless`, `get_distribution`, `create_group`, `join_group`, `leave_group`, `set_player_name`, `get_my_groups`, `get_group_board` for leaderboards. Rejected guesses land in `unlisted_answers` — review them to find answers worth adding to the lists.
 
 ## Deploy
 

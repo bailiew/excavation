@@ -6,7 +6,7 @@
   <title>Excavation</title>
   <meta name="description" content="A trivia game where rare answers dig you deeper — from the grass down to the molten core.">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⛏️</text></svg>">
-  <link rel="stylesheet" href="style.css?v=7">
+  <link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
   <!-- Earth cross-section behind everything -->
@@ -31,6 +31,7 @@
         <div id="daily-status" class="muted small"></div>
         <button id="btn-endless" class="btn">♾️ Endless Dig</button>
         <div id="endless-best" class="muted small"></div>
+        <button id="btn-boards" class="btn">🏆 Leaderboards</button>
         <button id="btn-howto" class="btn ghost">How to play</button>
       </div>
     </section>
@@ -43,6 +44,7 @@
       <ul class="tiers" id="tier-list"></ul>
       <p><b>Daily Dig:</b> 7 prompts, the same for everyone, once a day. Dig from the grass down toward the magma.</p>
       <p><b>Endless Dig:</b> the prompts keep coming. Miss 3 and your shovel breaks. Can you reach the center of the Earth?</p>
+      <p><b>Leaderboards:</b> after each dig you'll see how deep you got compared with everyone else. To compare names and scores with friends, create a group and share its code. Your name only shows up in groups you join.</p>
       <button class="btn primary" data-go="home">Got it</button>
     </section>
 
@@ -83,27 +85,68 @@
       <div id="end-gems" class="gem-row"></div>
       <div id="end-depth" class="reveal-points"></div>
       <div id="end-stats" class="muted small"></div>
+      <div id="end-dist" class="dist"></div>
       <div class="menu">
         <button id="btn-share" class="btn primary">Share result</button>
+        <button id="btn-end-boards" class="btn">🏆 Group leaderboards</button>
         <button id="btn-again" class="btn">Play Endless</button>
         <button class="btn ghost" data-go="home">Home</button>
+      </div>
+    </section>
+
+    <!-- GROUPS -->
+    <section id="screen-groups" class="screen card">
+      <h2>🏆 Leaderboards</h2>
+      <p class="muted small">Compare scores with friends in a group. Your name and scores only show up in groups you join.</p>
+      <label class="field"><span>Your digger name</span>
+        <input id="player-name" maxlength="20" placeholder="e.g. Rocky" autocomplete="nickname">
+      </label>
+      <h3>Your groups</h3>
+      <div id="group-list" class="group-list"></div>
+      <form id="join-form" class="row-form" autocomplete="off">
+        <input id="join-code" maxlength="8" placeholder="Group code" autocapitalize="characters" spellcheck="false">
+        <button class="btn primary" type="submit">Join</button>
+      </form>
+      <form id="create-form" class="row-form" autocomplete="off">
+        <input id="create-name" maxlength="30" placeholder="New group name">
+        <button class="btn" type="submit">Create</button>
+      </form>
+      <div id="groups-msg" class="msg small" aria-live="polite"></div>
+      <div class="menu"><button class="btn ghost" data-go="home">Home</button></div>
+    </section>
+
+    <!-- GROUP BOARD -->
+    <section id="screen-board" class="screen card">
+      <h2 id="board-name"></h2>
+      <div class="board-code">Code <b id="board-code"></b>
+        <button id="btn-invite" class="btn small-btn" type="button">Share invite</button>
+      </div>
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-tab="today" role="tab">Today</button>
+        <button class="tab" data-tab="all" role="tab">All-time daily</button>
+        <button class="tab" data-tab="endless" role="tab">Endless best</button>
+      </div>
+      <ol id="board-rows" class="board"></ol>
+      <div class="menu">
+        <button id="btn-board-back" class="btn">All groups</button>
+        <button id="btn-leave" class="btn ghost">Leave this group</button>
       </div>
     </section>
   </main>
 
   <div id="toast" role="status"></div>
 
-  <script src="config.js?v=7"></script>
-  <script src="gems.js?v=7"></script>
-  <script src="scene.js?v=7"></script>
-  <script src="prompts/bank.js?v=7"></script>
-  <script src="prompts/pack-01.js?v=7"></script>
-  <script src="prompts/pack-02.js?v=7"></script>
-  <script src="prompts/pack-03.js?v=7"></script>
-  <script src="prompts/pack-04.js?v=7"></script>
-  <script src="prompts/pack-05.js?v=7"></script>
-  <script src="prompts/pack-06.js?v=7"></script>
-  <script src="prompts/pack-07.js?v=7"></script>
-  <script src="app.js?v=7"></script>
+  <script src="config.js?v=8"></script>
+  <script src="gems.js?v=8"></script>
+  <script src="scene.js?v=8"></script>
+  <script src="prompts/bank.js?v=8"></script>
+  <script src="prompts/pack-01.js?v=8"></script>
+  <script src="prompts/pack-02.js?v=8"></script>
+  <script src="prompts/pack-03.js?v=8"></script>
+  <script src="prompts/pack-04.js?v=8"></script>
+  <script src="prompts/pack-05.js?v=8"></script>
+  <script src="prompts/pack-06.js?v=8"></script>
+  <script src="prompts/pack-07.js?v=8"></script>
+  <script src="app.js?v=8"></script>
 </body>
 </html>
