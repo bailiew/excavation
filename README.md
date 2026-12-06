@@ -22,7 +22,8 @@ share = (prior × K + times_given) / (K + total_correct_answers)     K = priorWe
 ## Modes
 
 - **Daily Dig** — 7 prompts, the same for everyone that day (seeded by date).
-- **Endless Dig** — prompts keep coming; 3 misses breaks your shovel. Avoids repeats using local history.
+- **Quick Dig** — 7 random prompts from 7 categories, playable any number of times. Skips today's Daily and recently seen prompts. Local best only; not on leaderboards.
+- **Endless Dig** — prompts keep coming; one miss breaks your shovel. "Exit dig" (or "Climb out" after a find) ends the run and keeps the score. Avoids repeats using local history.
 
 ## Leaderboards
 
@@ -40,7 +41,7 @@ gems.js                   gem artwork for each tier
 app.js                    game logic, answer matching, Supabase calls
 config.js                 Supabase URL + publishable key, timer, lengths
 prompts/bank.js           P() helper and format docs
-prompts/pack-01..07.js    259 prompts, ~20,800 answers
+prompts/pack-01..08.js    283 prompts, ~21,100 answers
 ```
 
 ### Prompt format

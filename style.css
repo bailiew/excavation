@@ -97,6 +97,9 @@ p { line-height: 1.5; }
 .btn.primary:hover { background: #9a4414; }
 .btn.ghost { background: transparent; color: var(--muted); }
 .btn:disabled { opacity: .5; cursor: default; }
+.prompt-actions { display: flex; justify-content: space-between; gap: 8px; }
+[hidden] { display: none !important; }
+#btn-exit-reveal { margin-top: 8px; }
 .small-btn { font-size: 13px; padding: 8px 10px; margin-top: 6px; }
 
 .tiers { list-style: none; padding: 0; margin: 0 0 14px; }

@@ -292,6 +292,21 @@
     }
     return out;
   }
+  // Quick Dig: 7 fresh prompts from 7 different categories, skipping today's Daily and recently seen ones.
+  function quickPrompts() {
+    const daily = new Set(dailyPrompts(todayKey()).map((p) => p.id));
+    let seen = new Set(store.get("seen", []));
+    let pool = BANK.filter((p) => !seen.has(p.id) && !daily.has(p.id));
+    if (pool.length < 40) { seen = new Set(); pool = BANK.filter((p) => !daily.has(p.id)); }
+    for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+    const out = [], cats = new Set();
+    for (const p of pool) {
+      if (!cats.has(p.cat)) { out.push(p); cats.add(p.cat); seen.add(p.id); }
+      if (out.length === CFG.dailyLength) break;
+    }
+    store.set("seen", [...seen]);
+    return out;
+  }
   function nextEndlessPrompt(recentCats) {
     let seen = new Set(store.get("seen", []));
     let pool = BANK.filter((p) => !seen.has(p.id));
@@ -328,6 +343,13 @@
     setDepth(0);
     nextPrompt();
   }
+  function startQuick() {
+    const prompts = quickPrompts();
+    loadStats(prompts.map((p) => p.id));
+    state = { mode: "quick", prompts, i: 0, points: 0, finds: [], lives: null, recentCats: [] };
+    setDepth(0);
+    nextPrompt();
+  }
   function startEndless() {
     state = { mode: "endless", prompts: [], i: 0, points: 0, finds: [], lives: CFG.endlessLives, recentCats: [] };
     setDepth(0);
@@ -343,9 +365,11 @@
     }
     const p = state.prompts[state.i];
     state.current = { prompt: p, done: false, tried: new Set() };
-    $("prompt-progress").textContent = state.mode === "daily" ? `${state.i + 1} / ${state.prompts.length}` : `#${state.i + 1}`;
+    $("prompt-progress").textContent = state.mode !== "endless" ? `${state.i + 1} / ${state.prompts.length}` : `#${state.i + 1}`;
     $("prompt-cat").textContent = p.cat;
-    $("prompt-lives").textContent = state.mode === "endless" ? "⛏️".repeat(state.lives) + "✖️".repeat(CFG.endlessLives - state.lives) : "";
+    $("prompt-lives").textContent = state.mode === "endless"
+      ? (CFG.endlessLives === 1 ? "⛏️ 1 life" : "⛏️".repeat(state.lives) + "✖️".repeat(CFG.endlessLives - state.lives)) : "";
+    $("btn-exit").hidden = state.mode !== "endless";
     $("prompt-q").textContent = p.q;
     $("guess-feedback").textContent = "";
     const input = $("answer-input");
@@ -426,23 +450,40 @@
     for (let i = rarePool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [rarePool[i], rarePool[j]] = [rarePool[j], rarePool[i]]; }
     $("reveal-rare").innerHTML = pills(rarePool.slice(0, 5));
 
-    const over = state.mode === "daily" ? state.i >= state.prompts.length : state.lives <= 0;
+    const over = isOver();
     $("btn-next").textContent = over ? "See how deep you got" : "Keep digging ↓";
+    $("btn-exit-reveal").hidden = over || state.mode !== "endless";
     show("reveal");
     setDepth(state.points, tier.pts > 0);
     setTimeout(() => $("btn-next").focus(), 50);
   }
 
+  const isOver = () => (state.mode === "endless" ? state.lives <= 0 : state.i >= state.prompts.length);
+
   function onNext() {
-    const over = state.mode === "daily" ? state.i >= state.prompts.length : state.lives <= 0;
-    if (!over) return nextPrompt();
+    if (!isOver()) return nextPrompt();
+    endGame(false);
+  }
+
+  // Leave an Endless dig early and bank what you've found so far.
+  function exitEndless() {
+    if (!state || state.mode !== "endless") return;
+    cancelAnimationFrame(timerRAF);
+    if (state.current && !state.current.done) state.current.done = true; // the unanswered prompt doesn't count
+    if (!state.finds.length) { state = null; return renderHome(); }
+    endGame(true);
+  }
+
+  function endGame(exited) {
     const z = ZONES[zoneIndex(state.points)];
     const result = {
       mode: state.mode, key: state.key, points: state.points, finds: state.finds,
-      zone: `${z[2]} ${z[3]}`, depth: fmtMiles(miles(state.points)), count: state.i,
+      zone: `${z[2]} ${z[3]}`, depth: fmtMiles(miles(state.points)), count: state.finds.length, exited,
     };
     if (state.mode === "daily") store.set("daily." + state.key, result);
-    else if (state.points > store.get("best", 0)) { store.set("best", state.points); result.newBest = true; }
+    else if (state.mode === "quick") {
+      if (state.points > store.get("quickBest", 0)) { store.set("quickBest", state.points); result.newBest = true; }
+    } else if (state.points > store.get("best", 0)) { store.set("best", state.points); result.newBest = true; }
     showEnd(result, false);
   }
 
@@ -454,18 +495,23 @@
     setDepth(r.points);
     $("end-title").textContent = r.mode === "daily"
       ? (replay ? "Today's Daily Dig" : "Daily Dig complete!")
-      : (r.newBest ? "New personal best!" : "Your shovel broke!");
+      : r.mode === "quick"
+        ? (r.newBest ? "Quick Dig: new personal best!" : "Quick Dig complete!")
+        : r.newBest ? "New personal best!" : r.exited ? "You climbed out safely" : "Your shovel broke!";
     $("end-gems").innerHTML = r.finds.map((id) => gemHtml(tierById(id))).join("");
     $("end-depth").textContent = `${r.zone} · ${r.depth} · ${r.points} pts`;
     $("end-stats").textContent = r.mode === "daily"
-      ? "Come back tomorrow for a new dig, or keep going in Endless."
-      : `${r.count} prompts · best ${store.get("best", 0)} pts`;
+      ? "A new Daily Dig comes tomorrow. Play a Quick Dig any time."
+      : r.mode === "quick"
+        ? `Best Quick Dig: ${store.get("quickBest", 0)} pts`
+        : `${r.count} prompt${r.count === 1 ? "" : "s"} · best ${store.get("best", 0)} pts`;
     show("end");
     syncResult(r);
   }
 
   function shareText(r) {
-    const head = r.mode === "daily" ? `Excavation Daily ${r.key}` : `Excavation Endless · ${r.count} prompts`;
+    const head = r.mode === "daily" ? `Excavation Daily ${r.key}`
+      : r.mode === "quick" ? "Excavation Quick Dig" : `Excavation Endless · ${r.count} prompt${r.count === 1 ? "" : "s"}`;
     return `${head}\n${r.finds.map((id) => tierById(id).share).join("")}\n${r.zone} · ${r.depth} down · ${r.points} pts\n${location.origin}${location.pathname}`;
   }
   async function onShare() {
@@ -503,6 +549,7 @@
 
   async function syncResult(r) {
     const el = $("end-dist");
+    if (r.mode === "quick") { el.innerHTML = ""; return; }
     el.innerHTML = `<div class="muted small">Checking how deep everyone else got…</div>`;
     try {
       let d;
@@ -672,8 +719,10 @@
     const done = store.get("daily." + todayKey());
     $("btn-daily").textContent = done ? "☀️ Today's result" : "☀️ Daily Dig";
     $("daily-status").textContent = done ? `${done.finds.map((id) => tierById(id).share).join("")} · ${done.zone} · ${done.points} pts` : `${CFG.dailyLength} prompts · the same for everyone today`;
+    const qb = store.get("quickBest", 0);
+    $("quick-status").textContent = qb ? `7 random prompts, any time · best ${qb} pts` : "7 random prompts · play as many as you like";
     const best = store.get("best", 0);
-    $("endless-best").textContent = best ? `Best: ${best} pts · ${ZONES[zoneIndex(best)][2]} ${ZONES[zoneIndex(best)][3]}` : `Unlimited prompts · ${CFG.endlessLives} shovels`;
+    $("endless-best").textContent = best ? `Best: ${best} pts · ${ZONES[zoneIndex(best)][2]} ${ZONES[zoneIndex(best)][3]}` : `Unlimited prompts · ${CFG.endlessLives === 1 ? "one miss ends it" : CFG.endlessLives + " shovels"}`;
     setDepth(0);
     show("home");
     if (done && !done.submitted) submitDaily(done).catch(() => {});
@@ -685,6 +734,10 @@
   $("btn-daily").onclick = startDaily;
   $("btn-endless").onclick = startEndless;
   $("btn-again").onclick = startEndless;
+  $("btn-quick").onclick = startQuick;
+  $("btn-quick-again").onclick = startQuick;
+  $("btn-exit").onclick = () => { if (confirm("End this Endless dig now? Your finds so far will count.")) exitEndless(); };
+  $("btn-exit-reveal").onclick = exitEndless;
   $("btn-howto").onclick = () => show("howto");
   $("btn-next").onclick = onNext;
   $("btn-share").onclick = onShare;

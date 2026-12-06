@@ -5,7 +5,7 @@ window.SKY_CONFIG = {
   supabaseKey: "sb_publishable_F6ncMjz2eS2OFi2FchHteA_PEDvufSz",
   secondsPerPrompt: 25,
   dailyLength: 7,
-  endlessLives: 3,
+  endlessLives: 1,
   // How many real answers it takes before player data outweighs the built-in estimate.
   priorWeight: 100,
 };
