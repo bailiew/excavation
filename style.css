@@ -155,6 +155,10 @@ p { line-height: 1.5; }
   h2 { font-size: 19px; }
 }
 /* ---------- Leaderboards ---------- */
+.screen-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.screen-head h2 { margin: 0; min-width: 0; }
+.home-btn { flex: none; font-size: 14px; padding: 8px 14px; background: var(--accent); color: var(--accent-ink); }
+.home-btn:hover { background: #9a4414; }
 .field { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 18px; font-size: 13px; font-weight: 700; color: var(--muted); }
 .field input, .row-form input {
   font: inherit; font-size: 16px; font-weight: 400; color: var(--ink);
