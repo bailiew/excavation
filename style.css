@@ -193,6 +193,9 @@ p { line-height: 1.5; }
 .board .who { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .board .who b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .board .who small { color: var(--muted); font-size: 13px; }
+.mini-shafts { display: inline-flex; align-items: flex-start; gap: 3px; height: 23px; vertical-align: top; margin: 2px 6px 0 0; padding-top: 2px; border-top: 2px solid #6aa84f; }
+.mini-shafts i { display: block; width: 7px; background: linear-gradient(#8a5a35, #5c3a20); border-radius: 0 0 3px 3px; }
+.mini-shafts i.miss { background: #9aa0ab; }
 .board .score { font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dist { text-align: left; margin: 18px 0 4px; }
 .dist:empty { display: none; }

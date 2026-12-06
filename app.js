@@ -509,10 +509,26 @@
     syncResult(r);
   }
 
+  // Share grid: each prompt is a shaft dug down from the surface. Rarer finds sit deeper;
+  // every find is a 💎 and a miss is a 🪨. Long Endless runs wrap into blocks of 10 shafts.
+  const SHAFT_DEPTH = { turquoise: 1, foolsgold: 1, quartz: 2, sapphire: 3, peridot: 4, diamond: 5, miss: 1 };
+  function shaftGrid(finds) {
+    const blocks = [];
+    for (let i = 0; i < finds.length; i += 10) {
+      const chunk = finds.slice(i, i + 10), depth = chunk.map((id) => SHAFT_DEPTH[id] || 1);
+      const rows = [];
+      for (let k = 1; k <= Math.max(...depth); k++) {
+        rows.push(chunk.map((id, j) => (k < depth[j] ? "🟫" : k > depth[j] ? "⬛" : id === "miss" ? "🪨" : "💎")).join(""));
+      }
+      blocks.push(rows.join("\n"));
+    }
+    return blocks.join("\n\n");
+  }
+
   function shareText(r) {
     const head = r.mode === "daily" ? `Excavation Daily ${r.key}`
       : r.mode === "quick" ? "Excavation Quick Dig" : `Excavation Endless · ${r.count} prompt${r.count === 1 ? "" : "s"}`;
-    return `${head}\n${r.finds.map((id) => tierById(id).share).join("")}\n${r.zone} · ${r.depth} down · ${r.points} pts\n${location.origin}${location.pathname}`;
+    return `${head}\n${shaftGrid(r.finds)}\n${r.zone} · ${r.depth} down · ${r.points} pts\n${location.origin}${location.pathname}`;
   }
   async function onShare() {
     const r = state && state.lastResult;
@@ -529,7 +545,11 @@
   const FIND_CODE = { turquoise: "t", quartz: "q", sapphire: "s", peridot: "p", diamond: "d", foolsgold: "f", miss: "m" };
   const CODE_FIND = Object.fromEntries(Object.entries(FIND_CODE).map(([k, v]) => [v, k]));
   const encodeFinds = (finds) => finds.map((id) => FIND_CODE[id] || "m").join("");
-  const findsEmoji = (code) => [...(code || "")].map((c) => tierById(CODE_FIND[c]).share).join("");
+  // Tiny dig shafts for leaderboard rows: deeper bar = rarer find, gray stub = miss.
+  const findsGems = (code) => `<span class="mini-shafts" aria-hidden="true">${[...(code || "")].map((c) => {
+    const id = CODE_FIND[c];
+    return `<i class="${id === "miss" ? "miss" : ""}" style="height:${id === "miss" ? 3 : 3 + 4 * (SHAFT_DEPTH[id] || 1)}px"></i>`;
+  }).join("")}</span>`;
   const zoneName = (pts) => { const z = ZONES[zoneIndex(pts)]; return `${z[2]} ${z[3]}`; };
   const cleanCode = (c) => (c || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
   // A private random id stored on this device; the server keeps only its hash.
@@ -691,7 +711,7 @@
       const v = val(m), played = v != null;
       if (v !== prev) { rank = i + 1; prev = v; }
       const detail = boardTab === "today"
-        ? (played ? `${findsEmoji(m.today_finds)} · ${zoneName(v)}` : "hasn't dug today")
+        ? (played ? `${findsGems(m.today_finds)} ${zoneName(v)}` : "hasn't dug today")
         : boardTab === "all"
           ? (played ? `${m.days} daily dig${m.days === 1 ? "" : "s"}` : "no daily digs yet")
           : (played ? zoneName(v) : "no endless runs yet");
@@ -749,7 +769,7 @@
   document.querySelectorAll("#screen-board .tab").forEach((t) => (t.onclick = () => { boardTab = t.dataset.tab; renderBoard(); }));
   document.querySelectorAll("[data-go=home]").forEach((b) => (b.onclick = () => { cancelAnimationFrame(timerRAF); renderHome(); }));
 
-  window.__dig = { BANK, match, miles, fmtMiles, tierFromShare, shareOf, dailyPrompts, setDepth };
+  window.__dig = { BANK, shaftGrid, match, miles, fmtMiles, tierFromShare, shareOf, dailyPrompts, setDepth };
   renderHome();
   const joinParam = cleanCode(new URLSearchParams(location.search).get("join"));
   if (joinParam) {
