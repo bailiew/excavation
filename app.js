@@ -4,6 +4,8 @@
   const GEMS = window.GEMS;
   const $ = (id) => document.getElementById(id);
 
+  document.querySelectorAll("[data-icon]").forEach((el) => { el.innerHTML = window.ICONS[el.dataset.icon]; });
+
   // ---------------------------------------------------------------- tiers
   const TIERS = [
     { id: "turquoise", name: "Turquoise", pts: 10,  prior: 0.20,  share: "🩵", blurb: "the obvious one" },
@@ -185,9 +187,33 @@
     if (prompt.last.has(n)) return prompt.last.get(n);
     return null;
   }
+  // Open-ended "kinds of things" prompts, where describing words in front don't change the answer:
+  // "giant donut bun" → bun, "scary nurse" → nurse.
+  const MODIFIERS_OK = new Set(("fashion-hairstyle fashion-fabric fash-hat food-ice-cream food-cookie food-sandwich food-bread food-breakfast " +
+    "food-pizza-topping food-condiment food-cheese food-coffee-drink home-furniture home-kitchen home-tool home-room home-boat " +
+    "hol-halloween-costume hol-thanksgiving-food hol-valentine-gift hol-easter ani-farm sci-flower sci-tree").split(" "));
   function match(prompt, input) {
+    const direct = matchText(prompt, input);
+    if (direct) return direct;
+    // "Wrap Me Up by Meghan Trainor", "Wrap Me Up - Jimmy Fallon", "Hook (pirate)"
+    const trimmed = String(input).replace(/\(.*?\)/g, " ").replace(/\s+(by|from|feat\.?|ft\.?)\s+.*$/i, "").replace(/\s+[-–—]\s+.*$/, "").trim();
+    if (trimmed && trimmed !== String(input).trim()) {
+      const hit = matchText(prompt, trimmed);
+      if (hit) return hit;
+    }
+    if (MODIFIERS_OK.has(prompt.id)) {
+      const words = norm(input).split(" ");
+      for (let i = 1; i < words.length && i <= 3; i++) {
+        const tail = words.slice(i).join(" ");
+        if (tail.length < 3) break;
+        for (const v of variants(tail)) if (prompt.index.has(v)) return prompt.index.get(v);
+      }
+    }
+    return null;
+  }
+  function matchText(prompt, input) {
     const n = norm(input);
-    if (n.length < 2) return null;
+    if (n.length < 2 && !/^\d$/.test(n)) return null;
     const hit = lookup(prompt, n);
     if (hit) return hit;
     const stripped = prompt.strip(n);
@@ -737,7 +763,7 @@
 
   function renderHome() {
     const done = store.get("daily." + todayKey());
-    $("btn-daily").textContent = done ? "☀️ Today's result" : "☀️ Daily Dig";
+    $("btn-daily").innerHTML = `<span class="ico">${window.ICONS.sun}</span>${done ? "Today's result" : "Daily Dig"}`;
     setDepth(0);
     show("home");
     if (done && !done.submitted) submitDaily(done).catch(() => {});

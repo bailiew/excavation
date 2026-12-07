@@ -1,133 +1,148 @@
-// Procedural earth cross-section: grass → topsoil/gravel → clay → bedrock → gem rock → magma → core.
-// Each band is one SVG (1000 x H), stacked top to bottom inside #world.
+// Pixel-art earth cross-section: grass → topsoil → gravel → clay → bedrock → gem rock → magma → core.
+// Each layer is drawn on a tiny canvas (1 canvas pixel = PX screen pixels) and scaled up with hard edges.
 window.buildStrata = function (world, H, W) {
+  const PX = 4, w = Math.ceil(Math.max(360, W) / PX), h = Math.round(H / PX), GROUND = 80;
   let seed = 1234567;
   const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  W = Math.max(360, Math.round(W));
   const rnd = (a, b) => a + r() * (b - a);
+  const int = (a, b) => Math.floor(rnd(a, b + 1));
   const pick = (arr) => arr[Math.floor(r() * arr.length)];
+  const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 
-  // shared texture filters
-  const defs = `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
-    <filter id="grain" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="3" seed="7" result="n"/><feColorMatrix in="n" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 .55 0"/><feComposite in2="SourceGraphic" operator="in"/></filter>
-    <filter id="mottle" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency=".012 .03" numOctaves="4" seed="3" result="n"/><feColorMatrix in="n" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 .9 -.25"/><feComposite in2="SourceGraphic" operator="in"/></filter>
-    <filter id="rough"><feTurbulence type="fractalNoise" baseFrequency=".04" numOctaves="3" seed="11"/><feDisplacementMap in="SourceGraphic" scale="10"/></filter>
-    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-    <filter id="swirl" x="0" y="0" width="100%" height="100%"><feTurbulence type="turbulence" baseFrequency=".006 .02" numOctaves="3" seed="5" result="n"/><feColorMatrix in="n" type="matrix" values="0 0 0 0 1  0 0 0 0 .95  0 0 0 0 .6  0 0 0 1.2 -.2"/><feComposite in2="SourceGraphic" operator="in"/></filter>
-  </defs></svg>`;
-
-  const band = (inner, top, bottom, extra = "") =>
-    `<svg class="band" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:${H}px">
-      <defs><linearGradient id="g${top.slice(1)}${bottom.slice(1)}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${top}"/><stop offset="1" stop-color="${bottom}"/></linearGradient></defs>
-      <rect width="${W}" height="${H}" fill="url(#g${top.slice(1)}${bottom.slice(1)})"/>
-      ${extra}
-      <rect width="${W}" height="${H}" fill="#000" filter="url(#mottle)" opacity=".35"/>
-      ${inner}
-      <rect width="${W}" height="${H}" fill="#000" filter="url(#grain)" opacity=".25"/>
-    </svg>`;
-
-  const out = [];
+  world.innerHTML = "";
+  const layer = (draw) => {
+    const c = document.createElement("canvas");
+    c.width = w; c.height = h; c.className = "stratum"; c.style.height = H + "px";
+    const g = c.getContext("2d");
+    const box = (x, y, bw, bh, col) => { g.fillStyle = col; g.fillRect(Math.round(x), Math.round(y), Math.round(bw), Math.round(bh)); };
+    const dot = (x, y, col) => box(x, y, 1, 1, col);
+    // blend down a list of colors using an ordered-dither pattern instead of a smooth gradient
+    const dither = (cols, y0 = 0, y1 = h) => {
+      for (let y = y0; y < y1; y++) {
+        const t = ((y - y0) / (y1 - y0)) * (cols.length - 1), i = Math.min(cols.length - 2, Math.floor(t)), f = t - i;
+        for (let x = 0; x < w; x++) dot(x, y, f > (BAYER[(y % 4) * 4 + (x % 4)] + 0.5) / 16 ? cols[i + 1] : cols[i]);
+      }
+    };
+    const blob = (cx, cy, rx, ry, light, mid, dark) => {
+      for (let y = -ry; y <= ry; y++) for (let x = -rx; x <= rx; x++) {
+        if ((x * x) / (rx * rx + 0.6) + (y * y) / (ry * ry + 0.6) > 1) continue;
+        dot(cx + x, cy + y, x + y * 1.5 < -rx * 0.6 ? light : x + y * 1.5 > rx * 0.7 ? dark : mid);
+      }
+    };
+    const crack = (x, y, len, col, thick = 1, drift = 0.5, glow) => {
+      for (let i = 0; i < len; i++) {
+        if (glow) box(x - 1, y - 1, thick + 2, 3, glow);
+        box(x, y, thick, 1, col);
+        if (r() < drift) x += r() < 0.5 ? -1 : 1; else y += 1;
+      }
+    };
+    draw({ g, box, dot, dither, blob, crack });
+    world.appendChild(c);
+  };
 
   // 0 — sky, grass, topsoil
-  {
-    const ground = 320;
-    let s = `<rect width="${W}" height="${ground}" fill="url(#sky)"/>
-      <defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8ccff5"/><stop offset="1" stop-color="#d9f1ff"/></linearGradient></defs>
-      <circle cx="${W * .84}" cy="90" r="46" fill="#fff6c9" opacity=".9"/>
-      <g fill="#fff" opacity=".85"><ellipse cx="${W * .2}" cy="110" rx="70" ry="22"/><ellipse cx="${W * .2 + 50}" cy="96" rx="50" ry="24"/><ellipse cx="${W * .56}" cy="160" rx="60" ry="18"/><ellipse cx="${W * .56 + 40}" cy="148" rx="40" ry="20"/></g>`;
-    // grass mass
-    let grass = `M0 ${ground} `;
-    for (let x = 0; x <= W; x += 8) grass += `L${x} ${ground - rnd(4, 22)} L${x + 4} ${ground + rnd(-2, 6)} `;
-    grass += `L${W} ${ground + 30} L0 ${ground + 30} Z`;
-    s += `<path d="${grass}" fill="#5c9b3a"/>`;
-    for (let i = 0; i < W / 6; i++) { const x = rnd(0, W); s += `<path d="M${x} ${ground + 8} q${rnd(-6, 6)} ${-rnd(10, 26)} ${rnd(-10, 10)} ${-rnd(16, 34)}" stroke="${pick(["#7cbf4e", "#4f8a2f", "#9ad063", "#6aa843"])}" stroke-width="2" fill="none"/>`; }
-    // topsoil
-    s += `<rect y="${ground + 22}" width="${W}" height="${H - ground - 22}" fill="#3e2a1c"/>`;
-    s += `<rect y="${ground + 22}" width="${W}" height="${H - ground - 22}" fill="#000" filter="url(#mottle)" opacity=".5"/>`;
-    for (let i = 0; i < 40; i++) { const x = rnd(0, W), y = ground + 30; let d = `M${x} ${y}`; let cx = x, cy = y; for (let k = 0; k < 6; k++) { cx += rnd(-18, 18); cy += rnd(10, 40); d += ` L${cx} ${cy}`; } s += `<path d="${d}" stroke="#2a1a10" stroke-width="${rnd(1, 3)}" fill="none" opacity=".7"/>`; }
-    for (let i = 0; i < 50; i++) s += `<ellipse cx="${rnd(0, W)}" cy="${rnd(ground + 60, H)}" rx="${rnd(3, 9)}" ry="${rnd(2, 6)}" fill="${pick(["#6d5a48", "#8a7865", "#57463a"])}"/>`;
-    out.push(`<div class="stratum" style="height:${H}px"><svg class="band" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:${H}px">${s}<rect y="${ground + 22}" width="${W}" height="${H - ground - 22}" fill="#000" filter="url(#grain)" opacity=".3"/></svg></div>`);
-  }
-
-  // 1 — gravel & chalky sediment
-  {
-    let s = "";
-    for (let i = 0; i < W * .42; i++) {
-      const x = rnd(0, W), y = rnd(0, H), rx = rnd(3, 16);
-      s += `<ellipse cx="${x}" cy="${y}" rx="${rx}" ry="${rx * rnd(.5, .9)}" transform="rotate(${rnd(0, 180)} ${x} ${y})" fill="${pick(["#d9d2c5", "#c4bcae", "#ece7dd", "#a99f90", "#8f8473"])}" stroke="#5a4a38" stroke-width=".8"/>`;
+  layer(({ box, dot, dither, blob, crack }) => {
+    dither(["#4fa4ee", "#7cc4f7", "#aee0fb", "#dff5ff"], 0, GROUND);
+    const sx = Math.round(w * 0.84);
+    blob(sx, 22, 11, 11, "#fff8d0", "#ffe36b", "#ffc93c");
+    for (const [x, y, s] of [[w * 0.2, 28, 1], [w * 0.56, 42, 0.8], [w * 0.95, 52, 0.7]]) {
+      box(x - 16 * s, y, 34 * s, 5 * s, "#ffffff"); box(x - 10 * s, y - 4 * s, 20 * s, 5 * s, "#ffffff");
+      box(x - 4 * s, y - 7 * s, 10 * s, 4 * s, "#ffffff"); box(x - 16 * s, y + 4 * s, 34 * s, 2, "#c5e4f7");
     }
-    for (let i = 0; i < 14; i++) s += `<ellipse cx="${rnd(0, W)}" cy="${rnd(0, H)}" rx="${rnd(60, 140)}" ry="${rnd(20, 50)}" fill="#efe9df" opacity=".18"/>`;
-    out.push(`<div class="stratum" style="height:${H}px">${band(s, "#3e2a1c", "#8a6440")}</div>`);
-  }
+    dither(["#5a3a22", "#4a2f1c", "#3e2a1c"], GROUND, h);
+    for (let i = 0; i < w * 1.6; i++) box(int(0, w), int(GROUND + 8, h), int(1, 3), 1, pick(["#2d1c11", "#6b4730", "#34221a"]));
+    for (let i = 0; i < w / 14; i++) crack(int(0, w), GROUND + 6, int(16, 46), "#2a1a10", 1, 0.45);
+    for (let i = 0; i < w / 7; i++) { const s = int(1, 3); blob(int(0, w), int(GROUND + 18, h), s + 1, s, "#a8937c", "#7d6a57", "#544436"); }
+    box(0, GROUND, w, 4, "#4f9a35");
+    for (let x = 0; x < w; x++) {
+      const up = int(0, 5), down = int(1, 5);
+      box(x, GROUND - up, 1, up, pick(["#7ed957", "#5fbf3f", "#4f9a35"]));
+      box(x, GROUND + 4, 1, down, "#3b7a28");
+      dot(x, GROUND, "#8fe866");
+    }
+    for (let i = 0; i < w / 18; i++) {
+      const x = int(2, w - 3), c = pick(["#ff6b8b", "#ffd23f", "#ffffff", "#b58cff"]);
+      box(x, GROUND - 7, 1, 7, "#3b7a28"); box(x - 1, GROUND - 8, 3, 1, c); box(x, GROUND - 9, 1, 3, c); dot(x, GROUND - 8, "#fff3b0");
+    }
+  });
+
+  // 1 — gravel
+  layer(({ dither, blob, box }) => {
+    dither(["#3e2a1c", "#57402c", "#6f5238", "#8a6440"]);
+    for (let i = 0; i < w * 1.5; i++) box(int(0, w), int(0, h), int(1, 2), 1, pick(["#2d1f14", "#a27a52"]));
+    const stones = [["#ece7dd", "#c4bcae", "#8f8473"], ["#d0c8ba", "#a99f90", "#766b5b"], ["#f3d9b5", "#cfa878", "#946e45"], ["#bcc3c9", "#929ba3", "#626b73"]];
+    for (let i = 0; i < w * 0.75; i++) { const s = int(1, 5); blob(int(0, w), int(0, h), s + int(0, 2), s, ...pick(stones)); }
+  });
 
   // 2 — cracked clay
-  {
-    let s = "";
-    for (let i = 0; i < 70; i++) {
-      let x = rnd(0, W), y = rnd(0, H), d = `M${x} ${y}`;
-      for (let k = 0; k < 7; k++) { x += rnd(-50, 50); y += rnd(-10, 60); d += ` L${x} ${y}`; }
-      s += `<path d="${d}" stroke="#3b1e0c" stroke-width="${rnd(1.5, 3.5)}" fill="none" stroke-linejoin="round" opacity=".75"/>`;
-      s += `<path d="${d}" stroke="#d99a62" stroke-width="1" fill="none" opacity=".35" transform="translate(2 1)"/>`;
-    }
-    for (let i = 0; i < 18; i++) s += `<rect x="${rnd(0, W)}" y="${rnd(0, H)}" width="${rnd(60, 160)}" height="${rnd(40, 120)}" fill="${pick(["#b8743a", "#9a5726", "#c7834a"])}" opacity=".25" filter="url(#rough)"/>`;
-    out.push(`<div class="stratum" style="height:${H}px">${band(s, "#8a6440", "#a35a24")}</div>`);
-  }
+  layer(({ dither, crack, box }) => {
+    dither(["#8a6440", "#a8672f", "#b86f35", "#a35a24"]);
+    for (let i = 0; i < w / 4; i++) box(int(-10, w), int(0, h), int(10, 30), int(2, 6), pick(["#c27c42", "#96531f", "#b2682f"]));
+    for (let i = 0; i < w / 5; i++) { const x = int(0, w), y = int(-10, h), len = int(20, 70), s = seed; crack(x + 1, y, len, "#e0a36c", 1, 0.55); seed = s; crack(x, y, len, "#4a240e", 1, 0.55); }
+  });
 
   // 3 — layered bedrock
-  {
-    let s = "", y = 0;
-    while (y < H) {
-      const h = rnd(30, 90), c = pick(["#6f6a64", "#5e5953", "#7f7871", "#66615c", "#888179", "#56524d"]);
-      let top = `M0 ${y}`, bot = "";
-      for (let x = 0; x <= W; x += 50) top += ` L${x} ${y + rnd(-8, 8)}`;
-      for (let x = W; x >= 0; x -= 50) bot += ` L${x} ${y + h + rnd(-8, 8)}`;
-      s += `<path d="${top}${bot} Z" fill="${c}" stroke="#3d3a36" stroke-width="1.5"/>`;
-      y += h;
+  layer(({ box, crack, dither }) => {
+    dither(["#a35a24", "#6f5a4b"], 0, 16);
+    const greys = ["#6f6a64", "#5e5953", "#7f7871", "#66615c", "#888179", "#56524d"];
+    let y = 10, last = "";
+    while (y < h) {
+      const t = int(7, 20); let col = pick(greys); while (col === last) col = pick(greys); last = col;
+      let off = 0;
+      for (let x = 0; x < w; x += 4) {
+        off = Math.max(-3, Math.min(3, off + int(-1, 1)));
+        box(x, y + off, 4, t + 6, col); box(x, y + off, 4, 1, "#a39c94"); box(x, y + off - 1, 4, 1, "#3a3733");
+      }
+      for (let i = 0; i < w / 6; i++) box(int(0, w), y + int(4, t), int(1, 4), 1, pick(["#4b4743", "#938c84"]));
+      y += t;
     }
-    for (let i = 0; i < 40; i++) { const x = rnd(0, W), y0 = rnd(0, H); s += `<path d="M${x} ${y0} l${rnd(-20, 20)} ${rnd(20, 60)} l${rnd(-15, 15)} ${rnd(15, 40)}" stroke="#2e2b28" stroke-width="1.5" fill="none" opacity=".7"/>`; }
-    out.push(`<div class="stratum" style="height:${H}px">${band(s, "#a35a24", "#4d4945", `<rect width="${W}" height="${H * .12}" fill="#8c5a32" opacity=".6"/>`)}</div>`);
-  }
+    for (let i = 0; i < w / 10; i++) crack(int(0, w), int(0, h), int(12, 34), "#2b2926", 1, 0.4);
+  });
 
-  // 4 — dark gem rock (garnets + rare colored gems)
-  {
-    let s = "";
-    const crystal = (x, y, size, colors) => {
-      const [a, b, c] = colors, p = (dx, dy) => `${x + dx * size} ${y + dy * size}`;
-      return `<g transform="rotate(${rnd(-30, 30)} ${x} ${y})"><path d="M${p(-1, 0)} L${p(-.5, -.9)} L${p(.5, -.9)} L${p(1, 0)} L${p(.5, .9)} L${p(-.5, .9)} Z" fill="${a}"/><path d="M${p(-.5, -.9)} L${p(.5, -.9)} L${p(.2, -.2)} L${p(-.3, -.25)} Z" fill="${c}"/><path d="M${p(.5, -.9)} L${p(1, 0)} L${p(.5, .9)} L${p(.2, -.2)} Z" fill="${b}"/><path d="M${p(-.3, -.25)} L${p(.2, -.2)} L${p(.5, .9)} L${p(-.5, .9)} L${p(-1, 0)} Z" fill="${a}" opacity=".85"/></g>`;
+  // 4 — gem rock
+  layer(({ dither, blob, box, dot }) => {
+    dither(["#4d4945", "#383538", "#2a282d", "#1e1c22"]);
+    for (let i = 0; i < w / 2; i++) { const s = int(2, 7); blob(int(0, w), int(0, h), s * 2, s, "#47444b", "#302e35", "#19181d"); }
+    const gem = (x, y, s, [l, m, d]) => {
+      for (let j = -s; j <= s; j++) {
+        const half = j < -s / 3 ? s - Math.floor((-s / 3 - j) / 1.2) : Math.round((s - j) * 0.75);
+        for (let k = -half; k <= half; k++) dot(x + k, y + j, Math.abs(k) === half || Math.abs(j) === s ? "#0e0d12" : k < -half / 3 ? l : k > half / 3 ? d : m);
+      }
+      dot(x - 1, y - s + 2, "#ffffff");
     };
-    for (let i = 0; i < 70; i++) s += `<ellipse cx="${rnd(0, W)}" cy="${rnd(0, H)}" rx="${rnd(20, 70)}" ry="${rnd(10, 30)}" fill="#1b1a19" opacity=".35"/>`;
-    for (let i = 0; i < 55; i++) s += crystal(rnd(0, W), rnd(0, H), rnd(7, 20), ["#5e1515", "#8f2420", "#e07a6a"]);
-    const rare = [["#0f3a9e", "#3b6ef0", "#c9dcff"], ["#3f7f1c", "#86c444", "#e2f6c5"], ["#5a3a9a", "#9b7be6", "#efe6ff"], ["#0b7f86", "#2cc4c6", "#c9fbfa"], ["#a9b8c4", "#e9f6ff", "#ffffff"]];
-    for (let i = 0; i < 16; i++) s += `<g filter="url(#glow)" opacity=".95">${crystal(rnd(0, W), rnd(0, H), rnd(6, 12), pick(rare))}</g>`;
-    out.push(`<div class="stratum" style="height:${H}px">${band(s, "#4d4945", "#1e1c1c")}</div>`);
-  }
-
-  // 5 — basalt with lava veins, lava tube near the bottom
-  {
-    let s = "";
-    for (let i = 0; i < 26; i++) {
-      let x = rnd(0, W), y = rnd(H * .2, H), d = `M${x} ${y}`;
-      for (let k = 0; k < 8; k++) { x += rnd(-60, 60); y += rnd(-30, 50); d += ` L${x} ${y}`; }
-      const w = rnd(2, 6) * (y / H + .3);
-      s += `<path d="${d}" stroke="#ff4d12" stroke-width="${w}" fill="none" filter="url(#glow)" stroke-linejoin="round" opacity="${.5 + y / H / 2}"/>`;
-      s += `<path d="${d}" stroke="#ffd36e" stroke-width="${w / 3}" fill="none" stroke-linejoin="round" opacity=".8"/>`;
+    const cols = [["#c9fbfa", "#2cc4c6", "#0f8f96"], ["#ffffff", "#d9d6fb", "#9a96dc"], ["#9cc0ff", "#2f62ea", "#1538a3"], ["#e2f6c5", "#86c444", "#4b8220"], ["#ffffff", "#a5e6fb", "#62c3e8"], ["#ffb3a8", "#d6392f", "#861b17"]];
+    for (let i = 0; i < w / 5; i++) {
+      const x = int(0, w), y = int(6, h - 6), c = pick(cols);
+      gem(x, y, int(3, 6), c);
+      if (r() < 0.5) gem(x + int(5, 8), y + int(1, 4), 3, c);
     }
-    for (let k = 0; k < 2; k++) {
-      const cx = rnd(W * .15, W * .85), cy = H * rnd(.72, .9), rx = rnd(140, 220), ry = rx * .45;
-      s += `<ellipse cx="${cx}" cy="${cy}" rx="${rx + 18}" ry="${ry + 14}" fill="#0b0909"/><ellipse cx="${cx}" cy="${cy}" rx="${rx + 8}" ry="${ry + 6}" fill="#4a4442"/><ellipse cx="${cx}" cy="${cy - ry * .15}" rx="${rx}" ry="${ry * .85}" fill="#151010"/>`;
-      s += `<path d="M${cx - rx * .95} ${cy + ry * .1} Q${cx} ${cy + ry * 1.05} ${cx + rx * .95} ${cy + ry * .1} Z" fill="#e3240f" filter="url(#glow)"/><path d="M${cx - rx * .7} ${cy + ry * .2} Q${cx} ${cy + ry * .6} ${cx + rx * .7} ${cy + ry * .2}" stroke="#ffb347" stroke-width="4" fill="none" opacity=".8"/>`;
-      for (let j = 0; j < 6; j++) { const sx = cx + rnd(-rx * .7, rx * .7), sy = cy - ry * .8; s += `<path d="M${sx - 5} ${sy} L${sx} ${sy + rnd(16, 40)} L${sx + 5} ${sy} Z" fill="#3b3433"/>`; }
+    for (let i = 0; i < w / 8; i++) { const x = int(0, w), y = int(0, h); box(x - 1, y, 3, 1, "#fff8d0"); box(x, y - 1, 1, 3, "#fff8d0"); }
+  });
+
+  // 5 — basalt with lava veins and pools
+  layer(({ dither, crack, box, blob, dot }) => {
+    dither(["#1e1c22", "#2a1a1a", "#42140d", "#6b1a08"]);
+    for (let i = 0; i < w / 3; i++) { const s = int(2, 6); blob(int(0, w), int(0, h), s * 2, s, "#4a3836", "#2a2021", "#140f11"); }
+    for (let i = 0; i < w / 9; i++) {
+      const x = int(0, w), y = int(10, h), len = int(40, 120), s = seed;
+      crack(x, y, len, "#ff5a1a", 2, 0.6, "#a3200a"); seed = s; crack(x, y, len, "#ffd23f", 1, 0.6);
     }
-    out.push(`<div class="stratum" style="height:${H}px">${band(s, "#1e1c1c", "#2a0d06", `<rect y="${H * .6}" width="${W}" height="${H * .4}" fill="#7a1a05" opacity=".35"/>`)}</div>`);
-  }
+    for (let p = 0; p < Math.max(2, w / 110); p++) {
+      const x = int(0, w - 50), y = int(h * 0.55, h - 24), pw = int(36, 70);
+      box(x - 2, y - 10, pw + 4, 22, "#120c0d"); box(x, y, pw, 10, "#e3340f"); box(x, y, pw, 2, "#ffd23f"); box(x, y + 2, pw, 2, "#ff8a1f");
+      for (let i = 0; i < 8; i++) { const bx = x + int(2, pw - 3); dot(bx, y - int(1, 7), pick(["#ffd23f", "#ff8a1f"])); box(x + int(0, pw - 3), y - 10, 2, int(2, 6), "#3b2a29"); }
+    }
+  });
 
-  // 6 — molten core (endless mode only)
-  {
-    let s = `<rect width="${W}" height="${H}" fill="#fff" filter="url(#swirl)" opacity=".55"/>`;
-    for (let i = 0; i < 30; i++) s += `<circle cx="${rnd(0, W)}" cy="${rnd(0, H)}" r="${rnd(8, 40)}" fill="#fff4c2" opacity="${rnd(.1, .35)}" filter="url(#glow)"/>`;
-    out.push(`<div class="stratum" style="height:${H}px">${band(s, "#2a0d06", "#ffb13b", `<rect width="${W}" height="${H}" fill="#ff5a00" opacity=".35"/>`)}</div>`);
-  }
+  // 6 — molten core
+  layer(({ dither, box, blob }) => {
+    dither(["#6b1a08", "#c22d0a", "#ff5a1a", "#ff8a1f", "#ffb62e", "#ffe36b", "#fff8d0"]);
+    for (let i = 0; i < w * 1.2; i++) { const y = int(0, h); box(int(-10, w), y, int(4, 22), int(1, 2), pick(y < h / 2 ? ["#ff8a1f", "#a3200a", "#ffd23f"] : ["#ffd23f", "#fff8d0", "#ff8a1f"])); }
+    for (let i = 0; i < w / 12; i++) { const s = int(2, 6); blob(int(0, w), int(0, h), s, s, "#ffffff", "#fff3b0", "#ffb62e"); }
+  });
 
-  world.innerHTML = defs + out.join("") + `<div id="shaft"></div>`;
-  return { groundY: 320 };
+  const shaft = document.createElement("div");
+  shaft.id = "shaft";
+  shaft.innerHTML = `<span class="pick">${window.ICONS.pick}</span>`;
+  world.appendChild(shaft);
 };

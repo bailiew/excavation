@@ -36,12 +36,13 @@ share = (prior × K + times_given) / (K + total_correct_answers)     K = priorWe
 
 ```
 index.html, style.css     page + styles
-scene.js                  the earth cross-section (SVG strata)
-gems.js                   gem artwork for each tier
+scene.js                  the pixel-art earth cross-section (low-res canvases, scaled up)
+gems.js                   pixel sprites for the gems and menu icons (one letter = one pixel)
 app.js                    game logic, answer matching, Supabase calls
 config.js                 Supabase URL + publishable key, timer, lengths
-prompts/bank.js           P() helper and format docs
-prompts/pack-01..08.js    283 prompts, ~21,100 answers
+prompts/bank.js           P() and X() helpers and format docs
+prompts/pack-01..08.js    283 prompts
+prompts/extras-01.js      extra modern answers merged into those prompts (~24,300 answers in total)
 ```
 
 ### Prompt format
@@ -53,6 +54,14 @@ P("id", "Category", "Name a …",
 ```
 
 Answers in a tier are separated by `;`, aliases by `|`. Matching is forgiving: case, accents, punctuation, plurals, small typos, and dropped category words ("beluga" = "Beluga whale").
+
+To add answers to an existing prompt, use `X()` in an extras file. Anything already listed is merged rather than duplicated:
+
+```js
+X("prompt-id", "sapphire answers", "peridot answers", "diamond answers", "fool's gold answers")
+```
+
+The matcher also ignores credits ("Wrap Me Up by Meghan Trainor") and, for prompts in `MODIFIERS_OK` in `app.js`, extra describing words ("giant donut bun").
 
 ## Backend (Supabase)
 
